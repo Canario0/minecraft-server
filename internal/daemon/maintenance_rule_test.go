@@ -4,6 +4,7 @@ package daemon
 
 import (
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -116,9 +117,6 @@ func TestWhoJoinsWhileTheirAccountIsLookedForIsKicked(t *testing.T) {
 			r.close()
 			r.change(change)
 			m.wantInside("Ana")
-			if !strings.Contains(m.logged(), `"kick Zoe new disk"`) {
-				t.Error("she was not told why")
-			}
 		})
 	}
 }
@@ -138,21 +136,6 @@ func TestWhoJoinsBeforeALateSearchIsUndoneIsKicked(t *testing.T) {
 	}
 	m.wantInside("Ana")
 	m.wantListed("Ana", "Luis")
-}
-
-func TestUnknownPlayersAreSaidAfterASearch(t *testing.T) {
-	t.Parallel()
-	_, r := maintained{on: true, playing: []string{"Ana"}, prepare: func(m *machine) {
-		m.o.rosterWait = time.Second
-		m.fake("other-list", "0s")
-	}}.boot(t)
-	_, err := r.maintenance(api.MaintenanceRequest{On: true})
-	must(t, err)
-	ps, err := r.changePlayers(changeOf("Zoe", api.WhitelistAdd))
-	must(t, err)
-	if !slices.ContainsFunc(ps, func(p api.Progress) bool { return p.Warning.Key == "maintenance.players_unknown" }) {
-		t.Errorf("said %+v", ps)
-	}
 }
 
 // An enforced whitelist disconnects administrators too, and Minecraft looks at each removal.
@@ -193,6 +176,22 @@ func TestNobodyIsKickedWithTheServerOpen(t *testing.T) {
 	r.change(changeOf("Luis", api.Deop), changeOf("Zoe", api.WhitelistRemove), changeOf("New", api.WhitelistAdd))
 	m.wantInside(inside...)
 	m.wantListed("Ana")
+}
+
+func TestNobodyIsKickedIfItMayBeOpen(t *testing.T) {
+	t.Parallel()
+	m, r := maintained{on: true, playing: []string{"Ana", "Luis"}}.boot(t)
+	r.close()
+	properties := filepath.Join(m.p.ServerDir, "server.properties")
+	must(t, os.Remove(properties))
+	must(t, os.Mkdir(properties, 0o700)) // it cannot be read
+	m.game.have("Ana", "Luis", "New")
+	ps, err := r.changePlayers(changeOf("Luis", api.Deop))
+	must(t, err)
+	if !slices.ContainsFunc(ps, func(p api.Progress) bool { return p.Warning.Key == "maintenance.still_in" }) {
+		t.Errorf("said %+v", ps)
+	}
+	m.wantInside("Ana", "Luis", "New")
 }
 
 // Who left the list, and is added in the game later, counts: also if the command was cut before

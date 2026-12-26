@@ -22,6 +22,7 @@ const friendsIn = `[{"uuid":"1","name":"Ana"},{"uuid":"3","name":"Eva","note":"s
 // maintained is a server with friendsIn and twoOps, where those play. It runs, or is stopped.
 type maintained struct {
 	on, enforced, stopped bool
+	paper                 bool
 	playing               []string
 	prepare               func(m *machine) // before the service begins; may be nil
 }
@@ -29,7 +30,12 @@ type maintained struct {
 func (c maintained) boot(t *testing.T) (*machine, *running) {
 	t.Helper()
 	m := newMachine(t)
-	newGame(t, m, c.playing...)
+	if c.paper {
+		m.installPaper()
+		m.game.have(c.playing...)
+	} else {
+		newGame(t, m, c.playing...)
+	}
 	m.writeConfig("[server]\nwarn_players = \"0s\"\n[backups]\nwarn_players = \"0s\"\n[ui]\nlanguage = \"en\"\n")
 	m.replaceProperty("enforce-whitelist=true", fmt.Sprintf("enforce-whitelist=%v", c.enforced))
 	m.replaceProperty("white-list=true", fmt.Sprintf("white-list=%v", c.on))
@@ -242,13 +248,14 @@ func TestMaintenanceWarns(t *testing.T) {
 
 func TestWhoIsAnAdministrator(t *testing.T) {
 	t.Parallel()
-	m, r := maintained{playing: []string{"New_Ana", "Luis", ".Bed"}, prepare: func(m *machine) {
+	m, r := maintained{playing: []string{"New_Ana", "Luis", ".Bed", "Pep"}, prepare: func(m *machine) {
 		// Ana has another name now, and somebody else has that of Luis.
-		m.writeList(roster.KnownFile, `[{"uuid":"1","name":"New_Ana","expiresOn":"`+future+`"},{"uuid":"8","name":"Luis","expiresOn":"`+future+`"}]`)
-		m.writeList(roster.OpsFile, strings.TrimSuffix(twoOps, "]")+`,{"uuid":"4","name":".Bed","level":4}]`)
+		m.writeList(roster.KnownFile, `[{"uuid":"1","name":"New_Ana","expiresOn":"`+future+`"},{"uuid":"8","name":"Luis","expiresOn":"`+future+`"},
+			{"uuid":"9","name":"Pep","expiresOn":"`+future+`"}]`)
+		m.writeList(roster.OpsFile, strings.TrimSuffix(twoOps, "]")+`,{"uuid":"4","name":".Bed","level":4},{"uuid":"9","name":"pep","level":4}]`)
 	}}.boot(t)
 	r.close()
-	m.wantInside("New_Ana", ".Bed")
+	m.wantInside("New_Ana", ".Bed", "Pep")
 	if list := m.list(roster.WhitelistFile); !strings.Contains(list, ".Bed") {
 		t.Errorf("an administrator with an odd name is left out: %s", list)
 	}

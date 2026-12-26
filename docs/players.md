@@ -146,8 +146,7 @@ time being, and gives yours back at the end, on or off as it was.
 
 ### If something is left undone
 
-- **Somebody may still be in:** the commands of Minecraft do not reach every name, such as one with the prefix of a team. mcsctl says who.
-- **It was cut half way:** after a power cut, the service finishes closing or opening when it starts. If it cannot, the row says `half closed` or `half open`, and `mcsctl status` says what to do: `mcsctl maintenance on` goes on closing, and `off` opens.
+After a power cut, the service finishes closing or opening when it starts. If it cannot, the row says `half closed` or `half open`, and `mcsctl status` says what to do: `mcsctl maintenance on` goes on closing, and `off` opens.
 
 ### Without mcsctl
 

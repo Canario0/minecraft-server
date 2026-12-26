@@ -259,6 +259,21 @@ func parsePlayerList(line string) (names []string, ok bool) {
 	return names, true
 }
 
+// kickAnswer reads the answer to a kick: whether somebody was disconnected, if it can be told.
+func kickAnswer(lines []string) (some, ok bool) {
+	for _, line := range lines {
+		l, parsed := mcout.Parse(line)
+		if !parsed || !l.Server() {
+			continue
+		}
+		if strings.HasPrefix(l.Text, "Kicked ") {
+			return true, true
+		}
+		ok = ok || l.Text == "No player was found"
+	}
+	return false, ok
+}
+
 // shownNames makes names ready to be shown. They are nil if nothing is left of one.
 func shownNames(names []string) []string {
 	shown := slices.Clone(names)

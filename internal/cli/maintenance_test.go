@@ -27,7 +27,7 @@ func TestMaintenanceCommand(t *testing.T) {
 	}
 	b.setMaintenance = func(r api.MaintenanceRequest, on func(api.Progress)) error {
 		if r.On {
-			on(api.Progress{Warning: msg("maintenance.players_unknown")})
+			on(api.Progress{Warning: msg("maintenance.still_in")})
 			on(api.Progress{Step: msg("maintenance.closed")})
 		} else {
 			on(api.Progress{Step: msg("maintenance.opened")})
@@ -37,7 +37,7 @@ func TestMaintenanceCommand(t *testing.T) {
 	p := place(t)
 	serve(t, p, b)
 	warn := func(d time.Duration) *time.Duration { return &d }
-	const closed = "! it cannot be known who is playing, so somebody who is not an administrator may still be in\n" +
+	const closed = "! somebody who is not an administrator may still be in\n" +
 		"Only administrators can join now\n"
 	const opened = "Maintenance is over: the whitelist is as it was\n"
 	for args, want := range map[string]api.MaintenanceRequest{

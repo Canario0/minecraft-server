@@ -146,12 +146,12 @@ func nobody(roster.Entry) bool { return false }
 
 // admit puts in the temporary list the administrators who are not in it.
 func (d *daemon) admit(user string) error {
-	return d.tidy(user, nobody, func() error { return nil }, d.looks())
+	return d.tidy(user, nobody, func() error { return nil })
 }
 
 // tidy is temporaryList for the Minecraft of now, or for the file without one. between is as in
 // relist.
-func (d *daemon) tidy(user string, leaves func(roster.Entry) bool, between func() error, look looking) error {
+func (d *daemon) tidy(user string, leaves func(roster.Entry) bool, between func() error) error {
 	d.settings.edit.Lock()
 	m, err := d.maintenance()
 	var list listing
@@ -168,7 +168,7 @@ func (d *daemon) tidy(user string, leaves func(roster.Entry) bool, between func(
 	if d.sup.Snapshot().PID == 0 {
 		return d.writeList(list)
 	}
-	return d.relist(user, list, between, look)
+	return d.relist(user, list, between)
 }
 
 // leftBehind is whether the temporary list still has whom c takes out of it: who was, or should
@@ -192,8 +192,8 @@ func (d *daemon) dismiss(user string, job playersJob, c api.PlayerChange) error 
 	if c.Action != api.Deop && !l.leftBehind(c) {
 		return nil
 	}
-	kick, again := d.kicker(user, job, c)
-	err := d.tidy(user, l.theirsOf(c), kick, d.looks()) // kicked first, as Minecraft gives no reason
+	kick, again := d.kicker(user, job.emit)
+	err := d.tidy(user, l.theirsOf(c), kick) // kicked first, as Minecraft gives no reason
 	if err := cmp.Or(err, d.forgetGone()); err != nil {
 		return err
 	}
@@ -201,26 +201,19 @@ func (d *daemon) dismiss(user string, job playersJob, c api.PlayerChange) error 
 	return nil
 }
 
-// kicker returns what kicks whom c is about, unless they have a place in the server, and what
-// does it until they are seen out, or says that it is not known. They do nothing without
-// Minecraft, or with the server open, as anybody can join then.
-func (d *daemon) kicker(user string, job playersJob, c api.PlayerChange) (kick func() error, again func()) {
-	l := d.lists()
+// kicker returns what kicks whoever has no place in the server, and what does it until nobody
+// is left, or says that it is not known. They do nothing without Minecraft, or with the server
+// open, as anybody can join then.
+func (d *daemon) kicker(user string, emit func(api.Progress)) (kick func() error, again func()) {
+	m := d.lists().closed
 	on, err := d.whitelistOn()
-	if l.closed == nil || err == nil && !on || d.sup.Snapshot().PID == 0 {
+	switch {
+	case m == nil || err == nil && !on || d.sup.Snapshot().PID == 0:
 		return func() error { return nil }, func() {}
+	case err != nil: // it may be open
+		return func() error { return nil }, func() { warn(emit, i18n.Message{Key: "maintenance.still_in"}) }
 	}
-	theirs, all := l.theirsOf(c), d.looks()
-	look := func() ([]string, bool) {
-		names, answered := all()
-		return slices.DeleteFunc(slices.Clone(names), func(name string) bool { return !theirs(l.account(name)) }), answered
-	}
-	kick = func() error {
-		names, _ := look()
-		_, err := d.kickOthers(user, l.closed, names)
-		return err
-	}
-	return kick, func() { d.kickWhoCameBack(user, l.closed, look, job.emit) }
+	return d.kickFirst(user, m), func() { d.kickWhoCameBack(user, m, emit) }
 }
 
 // forgetGone is pruneTemporary for the file.

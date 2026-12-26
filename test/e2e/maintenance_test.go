@@ -38,6 +38,16 @@ func (m *machine) maintenance(t *testing.T) {
 	do("players whitelist add Bob")
 	do(`cmd "op Eve"`)
 
+	// list gives the names with the prefix of their team.
+	for team, name := range map[string]string{"adm": "Ana", "fri": "Bob"} {
+		do("cmd 'team add " + team + "'")
+		do("cmd 'team modify " + team + ` prefix {"text":"[` + team + `] "}'`)
+		do("cmd 'team join " + team + " " + name + "'")
+	}
+	if out := do("cmd list"); !strings.Contains(out, "[adm] Ana") || !strings.Contains(out, "[fri] Bob") {
+		t.Error("the teams have no prefix")
+	}
+
 	from := m.logLines(t)
 	do("maintenance on --warn 2s " + reason)
 	for _, p := range []*player{bob, odd} {
@@ -117,6 +127,8 @@ func (m *machine) maintenance(t *testing.T) {
 			ana.wait(t)
 		}
 	}
+	do("cmd 'team remove adm'")
+	do("cmd 'team remove fri'")
 	do(`cmd "whitelist on"`)
 	leaves()
 	ana = m.joins(t, "Ana")

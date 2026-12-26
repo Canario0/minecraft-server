@@ -159,7 +159,7 @@ func TestOpenedAfterAClosingThatFailedStaysOpen(t *testing.T) {
 		}
 	}}.boot(t)
 	ps, err := r.maintenance(api.MaintenanceRequest{On: true})
-	if err != nil || len(ps) != 2 || ps[0].Warning.Key != "maintenance.players_unknown" {
+	if err != nil || len(ps) != 2 || ps[0].Warning.Key != "maintenance.still_in" {
 		t.Errorf("said %+v, %v", ps, err)
 	}
 	m.writeList(roster.OpsFile, twoOps)
@@ -225,8 +225,8 @@ func TestMaintenanceCutAnywhere(t *testing.T) {
 		maintained
 		close, open string // the steps
 	}{
-		{maintained{}, "saved settled listed kicked:Eva kicked:Max reloaded on closed", "saved settled listed off reloaded held forgotten"},
-		{maintained{on: true, enforced: true}, "saved settled listed kicked:Eva kicked:Max reloaded on closed", "saved settled listed reloaded on held forgotten"},
+		{maintained{}, "saved settled listed reloaded on closed", "saved settled listed off reloaded held forgotten"},
+		{maintained{on: true, enforced: true}, "saved settled listed reloaded on closed", "saved settled listed reloaded on held forgotten"},
 		{maintained{stopped: true}, "saved settled listed on closed", "saved settled listed off held forgotten"},
 		{maintained{on: true, stopped: true}, "saved settled listed on closed", "saved settled listed on held forgotten"},
 	} {

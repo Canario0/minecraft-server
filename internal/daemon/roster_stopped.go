@@ -192,7 +192,7 @@ func (d *daemon) findAccount(user string, job playersJob, name string) (roster.E
 		err = d.undoLate(user, commandOf(remove), d.isUnlisted(name), "players.may_be_listed", err)
 	}
 	if job.closed && sent {
-		_, again := d.kicker(user, job, remove)
+		_, again := d.kicker(user, job.emit)
 		again()
 	}
 	return e, err

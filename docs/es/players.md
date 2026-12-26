@@ -146,8 +146,7 @@ mientras tanto, y al terminar te devuelve la tuya, puesta o quitada como estaba.
 
 ### Si algo queda a medias
 
-- **Puede que alguien siga dentro:** los comandos de Minecraft no llegan a todos los nombres, como uno que lleva el prefijo de un equipo. mcsctl dice quién.
-- **Se cortó a la mitad:** tras un corte de luz, el servicio termina de cerrar o de abrir cuando arranca. Si no puede, la fila dice `a medio cerrar` o `a medio abrir`, y `mcsctl status` dice qué hacer: `mcsctl maintenance on` sigue cerrando, y `off` abre.
+Tras un corte de luz, el servicio termina de cerrar o de abrir cuando arranca. Si no puede, la fila dice `a medio cerrar` o `a medio abrir`, y `mcsctl status` dice qué hacer: `mcsctl maintenance on` sigue cerrando, y `off` abre.
 
 ### Sin mcsctl
 

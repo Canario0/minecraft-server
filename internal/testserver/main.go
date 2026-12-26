@@ -60,7 +60,9 @@
 // banned-players.json, usercache.json and white-list, enforce-whitelist and
 // op-permission-level of server.properties as it starts, and writes them as they
 // change: only whitelist reload reads whitelist.json again. Who is kicked leaves
-// players.txt. kick also takes @a, for everybody, and @a[name="NAME"].
+// players.txt. kick also takes @a, for everybody, and
+// @a[name=!"NAME",name=!"NAME"], for everybody but those; in the format of Paper it is
+// minecraft:kick too.
 //
 // It leaves in inherited.txt what its parent should not have passed on: open files and
 // variables about handoffs, and in mods-at-start.txt the files in mods as it starts. It
@@ -430,6 +432,9 @@ func console(mode string, delay time.Duration, held *lists) {
 	in.Buffer(nil, 1<<20)
 	for in.Scan() {
 		cmd, rest, _ := strings.Cut(strings.TrimPrefix(in.Text(), "/"), " ")
+		if paper && cmd == "minecraft:kick" {
+			cmd = "kick"
+		}
 		switch cmd {
 		case "list":
 			if err := waitForLate(lateLimit); err != nil {

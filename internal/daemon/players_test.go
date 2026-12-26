@@ -57,6 +57,27 @@ func TestParsePlayerList(t *testing.T) {
 	}
 }
 
+func TestKickAnswer(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		lines    string
+		some, ok bool
+	}{
+		{"[12:00:01] [Server thread/INFO]: System chat: No player was found", false, true},
+		{"[12:00:01] [Server thread/INFO]: No player was found", false, true},
+		{"[12:00:01 INFO]: System chat: Kicked [Fri] Bob: new disk", true, true},
+		{"a line of a plugin\n[12:00:01 INFO]: Kicked @a: new disk\n[12:00:01 INFO]: Kicked Bob: new disk", true, true},
+		{"[12:00:01] [Server thread/INFO]: <Bob> No player was found", false, false},
+		{"[12:00:01] [Worker/INFO]: No player was found", false, false},
+		{"[12:00:01] [Server thread/INFO]: Unknown or incomplete command. See below for error", false, false},
+		{"", false, false},
+	} {
+		if some, ok := kickAnswer(strings.Split(tt.lines, "\n")); some != tt.some || ok != tt.ok {
+			t.Errorf("%q: %v %v", tt.lines, some, ok)
+		}
+	}
+}
+
 // game is where the fake Minecraft says how many players it has.
 type game struct {
 	t      *testing.T

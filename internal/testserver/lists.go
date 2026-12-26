@@ -107,17 +107,18 @@ func (l *lists) command(cmd, rest string) {
 // plainName is what the argument of kick takes without a selector.
 var plainName = regexp.MustCompile(`^[0-9A-Za-z_.+-]+$`)
 
-// kick is for a name, @a, or @a[name="NAME"], where " and \ have a \ before, with a reason.
+// kick is for a name, @a, or @a[name=!"NAME",name=!"NAME"], everybody but those, where " and \
+// have a \ before, with a reason.
 func kick(rest string) {
 	target, reason, _ := strings.Cut(rest, " ")
 	is := func(player string) bool { return strings.EqualFold(player, target) }
-	if quoted, ok := strings.CutPrefix(rest, `@a[name="`); ok {
-		var name string
-		if name, reason, ok = unquote(quoted); !ok {
+	if selector, ok := strings.CutPrefix(rest, "@a["); ok {
+		var but []string
+		if but, reason, ok = excluded(selector); !ok {
 			answer("Incorrect argument for command")
 			return
 		}
-		is = func(player string) bool { return player == name }
+		is = func(player string) bool { return !slices.Contains(but, player) }
 	} else if target == "@a" {
 		is = func(string) bool { return true }
 	} else if !plainName.MatchString(target) {
@@ -130,29 +131,28 @@ func kick(rest string) {
 		answer("No player was found")
 		return
 	}
-	answer("Kicked " + strings.Join(kicked, ", ") + ": " + reason)
+	for _, player := range kicked {
+		answer("Kicked " + player + ": " + reason)
+	}
 	disconnect(reason, is)
 }
 
-// unquote reads the rest of a selector, from inside its quotes, and the reason after it.
-func unquote(s string) (name, reason string, ok bool) {
-	var b strings.Builder
-	for i := 0; i < len(s); i++ {
-		switch {
-		case s[i] == '\\' && i+1 < len(s) && (s[i+1] == '\\' || s[i+1] == '"'):
-			i++
-			b.WriteByte(s[i])
-		case s[i] == '\\':
-			return "", "", false
-		case s[i] == '"':
-			after, closed := strings.CutPrefix(s[i+1:], "]")
-			reason, spaced := strings.CutPrefix(after, " ")
-			return b.String(), reason, closed && (spaced || after == "")
-		default:
-			b.WriteByte(s[i])
+var notName = regexp.MustCompile(`^name=!"((?:[^"\\]|\\["\\])*)"([],])`)
+
+// excluded reads the rest of a selector, after its [, and the reason after it.
+func excluded(s string) (names []string, reason string, ok bool) {
+	for {
+		m := notName.FindStringSubmatch(s)
+		if m == nil {
+			return nil, "", false
+		}
+		names = append(names, strings.NewReplacer(`\\`, `\`, `\"`, `"`).Replace(m[1]))
+		s = s[len(m[0]):]
+		if m[2] == "]" {
+			reason, spaced := strings.CutPrefix(s, " ")
+			return names, reason, spaced || s == ""
 		}
 	}
-	return "", "", false
 }
 
 func (l *lists) whitelistCommand(sub, name string) {
