@@ -85,6 +85,11 @@ func TestMarkLevels(t *testing.T) {
 		r.opened(want.title, want.stop)
 		says(want.op)
 		says(want.notice)
+		r.shows("↑↓ " + text("tui.popup.choose"))
+		r.keys("tab")
+		r.shows("←→ " + text("tui.popup.choose"))
+		r.keys("shift+tab")
+		r.pass(time.Second)
 		if r.says(want.access) { // she has it already
 			t.Errorf("%s: it gives her access\n%s", lang, r.text())
 		}
