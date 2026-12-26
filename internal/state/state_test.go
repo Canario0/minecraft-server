@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -103,6 +104,24 @@ func TestUnreadableIsNotCorrupt(t *testing.T) {
 	}
 	if _, err := os.Lstat(path + ".bad"); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("state.json.bad exists: %v", err)
+	}
+}
+
+// Minecraft can write in that folder: the service ends with an error and does not wait.
+func TestStateThatIsAPipe(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	if err := syscall.Mkfifo(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { _, _, err := OpenWith(path, fsutil.WriteAtomic); done <- err }()
+	select {
+	case err := <-done:
+		if !errors.Is(err, fsutil.ErrNotRegular) {
+			t.Error(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("it waits")
 	}
 }
 

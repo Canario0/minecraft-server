@@ -278,7 +278,7 @@ type Store struct {
 // in place.
 func OpenWith(path string, write func(path string, data []byte, mode os.FileMode) error) (s *Store, recovered bool, err error) {
 	s = &Store{path: path, write: write}
-	data, err := os.ReadFile(path)
+	data, err := Read(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return s, false, nil
 	}
@@ -295,6 +295,9 @@ func OpenWith(path string, write func(path string, data []byte, mode os.FileMode
 	s.cur = *st
 	return s, false, nil
 }
+
+// Read reads the file of a state, which has to be a regular one.
+func Read(path string) ([]byte, error) { return fsutil.ReadLinked(path, 16<<20) }
 
 // Validate says whether data is a saved state.
 func Validate(data []byte) error {

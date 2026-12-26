@@ -11,8 +11,10 @@ import (
 	"fmt"
 	"hash"
 	"io"
-	"os"
+	"math"
 	"path/filepath"
+
+	"github.com/Canario0/minecraft-server/internal/fsutil"
 )
 
 // Check reports whether the manifest, the installed jars and the world agree on the
@@ -160,7 +162,7 @@ func checkGame(name, game string) error {
 // name. wantSum may be empty. When only the checksum is wrong, it returns the
 // info along with the error.
 func readJar(path, wantSum string, h hash.Hash, parse func(read func(name string) ([]byte, error), j *jarInfo) error) (jarInfo, error) {
-	f, err := os.Open(path)
+	f, _, err := fsutil.OpenLinked(path, math.MaxInt64)
 	if err != nil {
 		return jarInfo{}, unreadable(path, err)
 	}

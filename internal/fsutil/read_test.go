@@ -39,6 +39,18 @@ func TestReadRegular(t *testing.T) {
 	if _, err := ReadRegular(link, 4); !errors.Is(err, ErrSymlink) {
 		t.Errorf("link: %v", err)
 	}
+	if got, err := ReadLinked(link, 4); err != nil || string(got) != "data" {
+		t.Errorf("link that is followed: %q, %v", got, err)
+	}
+	for _, to := range []string{fifo, os.DevNull} {
+		other := filepath.Join(dir, "to-"+filepath.Base(to))
+		if err := os.Symlink(to, other); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ReadLinked(other, 4); !errors.Is(err, ErrNotRegular) {
+			t.Errorf("link to %s: %v", to, err)
+		}
+	}
 	if _, err := ReadRegular(dir, 4); !errors.Is(err, syscall.EISDIR) {
 		t.Errorf("folder: %v", err)
 	}

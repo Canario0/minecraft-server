@@ -45,13 +45,16 @@ func ValidVersion(v string) bool {
 	return versionRe.MatchString(v) && !strings.Contains(v, "..")
 }
 
+// maxFile is far more than mcsctl.json or server.properties take.
+const maxFile = 1 << 20
+
 func manifestPath(dir string) string { return filepath.Join(dir, "mcsctl.json") }
 
 // ReadManifest reads and validates the manifest of the server in dir. The error
 // wraps os.ErrNotExist when there is none.
 func ReadManifest(dir string) (Manifest, error) {
 	path := manifestPath(dir)
-	data, err := os.ReadFile(path)
+	data, err := fsutil.ReadLinked(path, maxFile)
 	if errors.Is(err, os.ErrNotExist) {
 		return Manifest{}, &ProblemError{*i18n.NewError(err, "instance.no_manifest", path)}
 	}

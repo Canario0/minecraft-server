@@ -57,7 +57,7 @@ func check(p paths.Paths, uid int, out, log io.Writer) error {
 }
 
 func checkState(path string) error {
-	data, err := os.ReadFile(path)
+	data, err := state.Read(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}

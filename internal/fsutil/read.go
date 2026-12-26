@@ -22,6 +22,17 @@ var (
 // as OpenRegular does.
 func ReadRegular(path string, max int64) ([]byte, error) {
 	f, _, err := OpenRegular(path, max)
+	return read(path, max, f, err)
+}
+
+// ReadLinked is ReadRegular for a file that a person may keep elsewhere: it follows links,
+// but only to a regular file.
+func ReadLinked(path string, max int64) ([]byte, error) {
+	f, _, err := OpenLinked(path, max)
+	return read(path, max, f, err)
+}
+
+func read(path string, max int64, f *os.File, err error) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
@@ -42,9 +53,18 @@ func ReadRegular(path string, max int64) ([]byte, error) {
 // followed and nothing is read before the kind of the file is known. A folder is
 // reported with syscall.EISDIR.
 func OpenRegular(path string, max int64) (*os.File, os.FileInfo, error) {
+	return open(path, max, syscall.O_NOFOLLOW)
+}
+
+// OpenLinked is OpenRegular, but follows links.
+func OpenLinked(path string, max int64) (*os.File, os.FileInfo, error) {
+	return open(path, max, 0)
+}
+
+func open(path string, max int64, flag int) (*os.File, os.FileInfo, error) {
 	// O_NONBLOCK: opening a named pipe waits for a writer otherwise. O_NOCTTY: a
 	// terminal does not become that of the process.
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_NOCTTY, 0)
+	f, err := os.OpenFile(path, os.O_RDONLY|flag|syscall.O_NONBLOCK|syscall.O_NOCTTY, 0)
 	if errors.Is(err, syscall.ELOOP) {
 		return nil, nil, &os.PathError{Op: "open", Path: path, Err: ErrSymlink}
 	}
