@@ -593,15 +593,30 @@ func (c *Client) stream(ctx context.Context, path string, emit func(logs.Line) e
 	return ErrInterrupted
 }
 
-// knownError makes these errors recognisable again. An error with several messages
+// knownErrors are the errors of the service that callers look for with errors.Is.
+var knownErrors = []error{
+	logs.ErrStale,
+	ErrInterrupted,
+	ErrOtherOperation,
+	ErrTooLate,
+	ErrAlreadyStopped,
+	ErrSettingsChanged,
+	ErrFreeChanged,
+	ErrPlanChanged,
+	ErrNeedsRestart,
+	ErrMaintenanceAlready,
+	ErrMaintenanceNone,
+	ErrMaintenanceAsks,
+}
+
+// knownError makes knownErrors recognisable again. An error with several messages
 // stays as it is: turning it into one would lose the others.
 func knownError(err error) error {
 	msgs := Messages(err)
 	if len(msgs) != 1 {
 		return err
 	}
-	for _, known := range []error{logs.ErrStale, ErrInterrupted, ErrOtherOperation, ErrTooLate, ErrAlreadyStopped, ErrSettingsChanged, ErrFreeChanged, ErrPlanChanged, ErrNeedsRestart,
-		ErrMaintenanceAlready, ErrMaintenanceNone, ErrMaintenanceAsks} {
+	for _, known := range knownErrors {
 		if First(known).Key == msgs[0].Key {
 			return known
 		}
