@@ -484,8 +484,10 @@ func TestReloadBrokenBinary(t *testing.T) {
 		}, []string{"daemon.reload_other_machine"}, s.bin},
 		"missing": {func() { must(t, os.Remove(s.bin)) }, []string{"daemon.reload_missing"}, s.bin},
 		"cannot read the settings": {func() {
-			s.install(program(newVersion))
-			m.writeConfig("[server]\nmemory = 7\n")
+			// Not those of the service, which would warn of them too once it follows its file.
+			broken := filepath.Join(filepath.Dir(s.bin), "broken.toml")
+			must(t, os.WriteFile(broken, []byte("[server]\nmemory = 7\n"), 0o644))
+			s.script("export MCSCTL_CONFIG='" + broken + "'; exec \"$LATE_REAL\" \"$@\"")
 		}, []string{"daemon.reload_exit", "daemon.reload_said"}, "server.memory"},
 	} {
 		tt.install()
@@ -516,7 +518,6 @@ func TestReloadBrokenBinary(t *testing.T) {
 			t.Errorf("%s: %+v", name, st)
 		}
 		s.answers()
-		must(t, os.RemoveAll(m.p.Config))
 	}
 	s.install(program(newVersion))
 	s.reload()
