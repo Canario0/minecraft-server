@@ -3,10 +3,12 @@
 package daemon
 
 import (
+	"cmp"
 	"math"
 	"strconv"
 
 	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/instance"
 	"github.com/Canario0/minecraft-server/internal/mods"
 	"github.com/Canario0/minecraft-server/internal/roster"
 )
@@ -14,6 +16,7 @@ import (
 const (
 	maxKnown     = 50 // players that are in no list
 	maxBanReason = api.MaxReason
+	maxOddName   = 64
 )
 
 // Players reads Minecraft's own files each time.
@@ -65,6 +68,7 @@ func (d *daemon) readPlayers() (api.PlayerList, lists, error) {
 		p := found.of(b.Entry)
 		p.Banned, p.BanReason = true, banReason(b.Reason)
 	}
+	d.addOdd(found)
 	files := []string{roster.WhitelistFile, roster.OpsFile, roster.BansFile}
 	if !out.Whitelist {
 		files = append(files, roster.KnownFile)
@@ -89,6 +93,46 @@ func (d *daemon) readPlayers() (api.PlayerList, lists, error) {
 	}
 	out.Players = found.sorted()
 	return out, l, nil
+}
+
+// addOdd adds the rows of those whose name mcsctl cannot change, only to be shown.
+func (d *daemon) addOdd(found *people) {
+	for _, file := range []string{roster.WhitelistFile, roster.OpsFile, roster.BansFile} {
+		list, err := roster.Raw(d.p.ServerDir, file)
+		if err == nil && file == roster.WhitelistFile && found.closed != nil {
+			list, err = found.closed.merged(list)
+		}
+		var odd []roster.Odd
+		if err == nil {
+			odd, err = roster.OddOnes(list)
+		}
+		if err != nil && found.failed[file] == nil {
+			found.failed[file] = err
+		}
+		for _, o := range odd {
+			if o.Expired() {
+				continue
+			}
+			p := found.of(roster.Entry{UUID: o.UUID, Name: oddName(o.Entry)})
+			switch file {
+			case roster.WhitelistFile:
+				p.Listed = true
+			case roster.OpsFile:
+				p.Level = max(p.Level, o.Level)
+			default:
+				p.Banned, p.BanReason = true, banReason(o.Reason)
+			}
+		}
+	}
+}
+
+// oddName is the name of e ready to be shown, and never as one that somebody else can have.
+func oddName(e roster.Entry) string {
+	name := cmp.Or(mods.Clean(e.Name, maxOddName), mods.Clean(e.UUID, maxOddName))
+	if instance.ValidPlayerName(name) {
+		return strconv.Quote(name)
+	}
+	return name
 }
 
 // propertiesInUse returns what gives the value of a setting of server.properties: the

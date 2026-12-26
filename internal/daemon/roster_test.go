@@ -86,6 +86,42 @@ func TestPlayersList(t *testing.T) {
 	}
 }
 
+// Those with a name that no command of mcsctl can have are seen, also during maintenance, which
+// gives them back whole.
+func TestPlayersWithAnOddName(t *testing.T) {
+	t.Parallel()
+	const whitelist = `[{"uuid":"00000002-0000-4000-8000-000000000000","name":"Ana"},{"uuid":"0000000a-0000-4000-8000-000000000000","name":".Friend","note":1},{"name":"no account"}]`
+	const ops = `[{"uuid":"0000000a-0000-4000-8000-000000000000","name":".Friend","level":4},{"uuid":"0000000b-0000-4000-8000-000000000000","name":"Ana ","level":3},{"uuid":"0000000c-0000-4000-8000-000000000000","name":"","level":2}]`
+	_, r := maintained{on: true, stopped: true, prepare: func(m *machine) {
+		m.writeList(roster.WhitelistFile, whitelist)
+		m.writeList(roster.OpsFile, ops)
+		m.writeList(roster.BansFile, `[{"uuid":"0000000d-0000-4000-8000-000000000000","name":"\u001b[31ma-b","reason":"no\u001b[2J"},{"uuid":"0000000e-0000-4000-8000-000000000000","name":"x y","expires":"2020-01-01 00:00:00 +0000"}]`)
+	}}.boot(t)
+	want := []api.Player{
+		{Name: `"Ana"`, UUID: "0000000b-0000-4000-8000-000000000000", Level: 3},
+		{Name: ".Friend", UUID: "0000000a-0000-4000-8000-000000000000", Listed: true, Level: 4},
+		{Name: "0000000c-0000-4000-8000-000000000000", UUID: "0000000c-0000-4000-8000-000000000000", Level: 2},
+		{Name: "Ana", UUID: "00000002-0000-4000-8000-000000000000", Listed: true},
+		{Name: "a-b", UUID: "0000000d-0000-4000-8000-000000000000", Banned: true, BanReason: "no"},
+	}
+	if got := r.roster(); !reflect.DeepEqual(got.Players, want) || len(got.Problems) != 0 {
+		t.Errorf("got  %+v\nwant %+v", got, want)
+	}
+	r.close()
+	if got := r.roster(); !reflect.DeepEqual(got.Players, want) {
+		t.Errorf("closed: got  %+v\nwant %+v", got.Players, want)
+	}
+	r.open()
+	var before, after []map[string]any
+	list, err := roster.Raw(r.d.p.ServerDir, roster.WhitelistFile)
+	must(t, err)
+	must(t, json.Unmarshal(list, &after))
+	must(t, json.Unmarshal([]byte(whitelist), &before))
+	if !reflect.DeepEqual(after, before) {
+		t.Errorf("whitelist %s", list)
+	}
+}
+
 func TestPlayersWithoutWhitelist(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)

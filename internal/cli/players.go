@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Canario0/minecraft-server/internal/api"
+	"github.com/Canario0/minecraft-server/internal/instance"
 	"github.com/Canario0/minecraft-server/internal/present"
 )
 
@@ -233,8 +234,8 @@ func (a *app) playerNames(offer func(api.Player) bool) cobra.CompletionFunc {
 		given := splitNames(append(slices.Clip(args), before), strings.EqualFold)
 		for _, p := range list.Players {
 			taken := slices.ContainsFunc(given, func(n string) bool { return strings.EqualFold(n, p.Name) })
-			// A name that cannot be typed as it is would be run by bash, so it is left out.
-			if offer(p) && !taken && shellWord(p.Name) == p.Name && strings.HasPrefix(strings.ToLower(p.Name), last) {
+			// The others are refused, and bash could run them.
+			if offer(p) && !taken && instance.ValidPlayerName(p.Name) && strings.HasPrefix(strings.ToLower(p.Name), last) {
 				all = append(all, before+p.Name)
 			}
 		}
