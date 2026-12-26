@@ -1688,7 +1688,7 @@ var es = map[string]string{
 	"tui.maintenance.cancelled":       "No ha cambiado nada.",
 	"tui.maintenance.was_closed":      "Ya estaba cerrado.",
 	"tui.maintenance.was_over":        "Ya había terminado.",
-	"tui.maintenance.asks":            "no se ha hecho: hay algo nuevo que aceptar. Ábrelo otra vez desde el menú del servidor",
+	"tui.maintenance.asks":            "no se ha hecho: hay algo nuevo que aceptar. Vuelve a pedirlo desde el menú del servidor",
 	"tui.maintenance.whitelist_waits": "Los cambios de whitelist valen al terminar el mantenimiento.",
 	"tui.maintenance.left_closing":    "el servidor se quedó a medio cerrar, y puede que aún entren otros. Sigue, o ábrelo, desde el menú del servidor",
 	"tui.maintenance.left_opening":    "el servidor se quedó a medio abrir. Sigue desde el menú del servidor",

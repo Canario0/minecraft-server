@@ -565,32 +565,39 @@ func TestMaintenanceOfSomebodyElse(t *testing.T) {
 	}
 }
 
-// A failure is not for ever, and it is asked again once for each status at most.
+// A failure is not for ever. It is asked again now and then, and not with each status, as it can
+// write in the log of Minecraft.
 func TestMaintenanceAsksAgainAfterAFailure(t *testing.T) {
 	t.Parallel()
 	const plan = "maintenance plan true"
 	s := maintenanceService(nil)
 	s.fails[plan] = api.ErrInterrupted
+	s.players = nil // who plays is another reason to ask again
 	r := newRig(t, s, "es", 80, 24)
-	r.toMaintenance()
+	r.toMaintenance() // it lets a second go by
 	r.shows("✗")
-	asked, polls := s.called(plan), r.m.polls
-	for range 4 {
-		r.polled()
+	asks := func(when string, want int) {
+		t.Helper()
+		r.until(when, func() bool { return s.called(plan) >= want })
+		for range 4 {
+			r.polled()
+		}
+		if n := s.called(plan); n != want {
+			t.Errorf("%s: asked %d times, and not %d", when, n, want)
+		}
 	}
-	if n, most := s.called(plan)-asked, r.m.polls-polls+1; n == 0 || n > most {
-		t.Errorf("asked %d times in %d statuses", n, most)
-	}
+	asks("at once", 1)
+	r.pass(r.m.t.players - 2*time.Second)
+	asks("a moment before", 1)
+	r.pass(time.Second)
+	asks("after a while", 2)
+
 	held := make(chan struct{})
 	s.change(func() { s.waits[plan] = held })
-	r.polled()
-	r.polled()
-	asked = s.called(plan)
-	r.polled()
-	r.polled()
-	if n := s.called(plan); n != asked {
-		t.Errorf("asked %d times more before the answer", n-asked)
-	}
+	r.pass(r.m.t.players)
+	asks("while it waits", 3)
+	r.pass(r.m.t.players)
+	asks("one question at a time", 3)
 	s.change(func() { delete(s.fails, plan); delete(s.waits, plan); close(held) })
 	r.until("it can be closed", func() bool { return slices.Equal(r.buttons(), []string{"Cancelar", "Cerrar a los jugadores"}) })
 	if r.says("✗") {
@@ -612,7 +619,7 @@ func TestMaintenanceAsksWhileHidden(t *testing.T) {
 	close(held)
 	r.until("the end", func() bool { return r.m.run.over })
 	r.keys("esc")
-	r.shows("No se ha hecho: hay algo nuevo que aceptar. Ábrelo otra vez desde el menú del servidor")
+	r.shows("No se ha hecho: hay algo nuevo que aceptar. Vuelve a pedirlo desde el menú del servidor")
 }
 
 func TestMaintenanceSaysWhyItChanged(t *testing.T) {

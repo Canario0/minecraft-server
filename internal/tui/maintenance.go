@@ -125,9 +125,10 @@ type maintenanceDialog struct {
 	note    string // what became of what was asked for, if there was nothing to do
 
 	of          about
-	seen        string // likewise: see seenNow; empty to ask again with the next status
-	gen         int    // only the answers to the last questions count
-	known       bool   // there are answers
+	seen        string    // likewise: see seenNow; empty to ask again with the next status
+	again       time.Time // when to ask again after a failure; zero if there was none
+	gen         int       // only the answers to the last questions count
+	known       bool      // there are answers
 	close, open verdict
 	warn        string // the setting: how long before the players are told; empty if not known
 	admins      []string
@@ -175,7 +176,7 @@ func (m *model) followMaintenance() tea.Cmd {
 		d.seen = ""
 		return nil
 	}
-	if seen := m.seenNow(); d.seen != seen {
+	if seen := m.seenNow(); d.seen != seen || !d.again.IsZero() && !m.now().Before(d.again) {
 		d.seen = seen
 		return d.ask(m)
 	}
@@ -200,6 +201,7 @@ func (d *maintenanceDialog) ask(m *model) tea.Cmd {
 		d.of, d.known = now, false
 	}
 	d.gen++
+	d.again = time.Time{}
 	msg, of := maintenanceMsg{d: d, gen: d.gen}, d.of
 	b, settings, players := m.maintenance, m.settings.service, m.roster.service
 	return m.inService(func(ctx context.Context) tea.Msg {
@@ -232,7 +234,7 @@ func (d *maintenanceDialog) ask(m *model) tea.Cmd {
 	})
 }
 
-func (d *maintenanceDialog) got(msg maintenanceMsg) {
+func (d *maintenanceDialog) got(m *model, msg maintenanceMsg) {
 	if msg.gen != d.gen {
 		return
 	}
@@ -245,7 +247,7 @@ func (d *maintenanceDialog) got(msg maintenanceMsg) {
 	d.known, d.close, d.open = true, msg.close, msg.open
 	d.warn, d.admins, d.adminsKnown = msg.warn, msg.admins, msg.adminsKnown
 	if msg.close.err != nil || msg.open.err != nil {
-		d.seen = "" // it may not last
+		d.again = m.now().Add(m.t.players) // it may not last; not at once, as asking can write in the log of Minecraft
 	}
 }
 

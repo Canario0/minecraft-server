@@ -354,7 +354,7 @@ func (m *model) update(msg tea.Msg) tea.Cmd {
 	case rosterMsg:
 		return m.roster.update(m, msg)
 	case maintenanceMsg:
-		msg.d.got(msg)
+		msg.d.got(m, msg)
 	case modsMsg, modCheckMsg:
 		return m.mods.update(m, msg)
 	case foundMsg:
