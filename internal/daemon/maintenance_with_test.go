@@ -20,7 +20,9 @@ func changeOf(name, action string) api.PlayerChange {
 }
 
 // knowsZoe is for maintained.prepare: Minecraft has looked for the account of Zoe.
-func knowsZoe(m *machine) { m.writeList(roster.KnownFile, cached("5", "Zoe", future)) }
+func knowsZoe(m *machine) {
+	m.writeList(roster.KnownFile, cached("00000005-0000-4000-8000-000000000000", "Zoe", future))
+}
 
 // inTheGame sends commands as somebody would do it in the game.
 func (r *running) inTheGame(lines ...string) {

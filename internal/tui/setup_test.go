@@ -564,7 +564,7 @@ func TestOnboardingSpanish(t *testing.T) {
 	r.shows("Paso 5 de 7", "¿Quién puede entrar?", "Solo quien yo invite", "(whitelist)", "Cualquiera que tenga la dirección",
 		"Tu nombre en Minecraft, para ser administrador", "Modo extremo (hardcore)", "Quien esté en el grupo minecraft controla el servidor entero.")
 	r.keys("enter")
-	r.shows("Paso 6 de 7", "¿Cada cuánto se copia el mundo?", "Hacer un backup cada", "‹ 24 h ›", "Guardar los últimos", "‹ 3 ›")
+	r.shows("Paso 6 de 7", "¿Cada cuánto se copia el mundo?", "Hacer un backup cada", "‹ 24 h ›", "Temporales guardados", "‹ 3 ›")
 	r.keys("enter")
 	r.shows("Paso 7 de 7", "Esto es lo que vamos a hacer:", "Fabric 26.3, 14 GB de memoria", "Acepto la EULA de Minecraft",
 		"Hasta aquí no se ha descargado ni creado nada.", "Atrás", "Instalar")
@@ -1210,16 +1210,18 @@ func TestOnboardingBackupsStep(t *testing.T) {
 		r.keys("left", "left", "left") // not past the first
 		r.shows("‹ 6 h ›")
 		r.keys("down")
-		r.shows("Keep the last", "‹ 3 ›")
+		r.shows("Temporary kept", "‹ 3 ›")
 		r.keys("left", "left", "left") // not below 1
 		r.shows("‹ 1 ›")
 		r.keys("up", "right", "right", "right", "right") // 2 d, then never
-		r.shows("‹ Never ›")
-		r.hides("Keep the last")
+		r.shows("‹ Never ›", "Temporary kept", "‹ 1 ›")  // those of before a change count too
 		r.fits(w, h)
 		r.keys("enter")
 		r.stepOf(7, 7)
-		r.shows("Only when you ask")
+		r.shows("temporary kept")
+		if w == 80 { // in less it is cut into rows
+			r.shows("Only when you ask, 1 temporary kept")
+		}
 		r.keys("esc", "esc")
 		r.shows("Who can join?")
 		r.keys("enter", "enter")
@@ -1229,7 +1231,7 @@ func TestOnboardingBackupsStep(t *testing.T) {
 		r.keys("enter")
 		r.until("the setup", func() bool { return s.setupCalls() == 1 })
 		want := usualRequest
-		want.BackupsEvery = "0s"
+		want.BackupsEvery, want.BackupsKeep = "0s", new(1)
 		if got := s.requests(); !reflect.DeepEqual(got[0], want) {
 			t.Errorf("%dx%d: %+v", w, h, got[0])
 		}

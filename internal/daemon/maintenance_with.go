@@ -60,7 +60,7 @@ func (d *daemon) changeListed(user string, job playersJob, c api.PlayerChange, d
 	if err := d.changeSaved(user, job, c); err != nil {
 		return err
 	}
-	did("players.did_"+c.Action, c.Name)
+	did("players.did_"+c.Action, d.nameNow(c.Name))
 	if c.Action == api.WhitelistRemove {
 		return d.dismiss(user, job, c)
 	}

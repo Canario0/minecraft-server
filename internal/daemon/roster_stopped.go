@@ -92,17 +92,18 @@ func (d *daemon) changeOffline(user string, job playersJob, c api.PlayerChange, 
 		c.Level = cmp.Or(c.Level, p.Level, job.opLevel)
 		args = append(args, strconv.Itoa(c.Level))
 	}
-	if !alreadySo(p, c) {
-		if err := d.edit(user, c, offlineEntry(c.Name)); err != nil {
-			return err
-		}
+	said := "players.did_" + c.Action
+	if alreadySo(p, c) {
+		said, args = "players.same", args[:1]
+	} else if err := d.edit(user, c, offlineEntry(c.Name)); err != nil {
+		return err
 	}
 	if file == roster.WhitelistFile && d.sup.Snapshot().PID != 0 {
 		if _, err := d.say(user, "whitelist reload"); err != nil {
 			return err
 		}
 	}
-	did("players.did_"+c.Action, args...)
+	did(said, args...)
 	return nil
 }
 

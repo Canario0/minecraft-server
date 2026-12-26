@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"os"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 
@@ -468,10 +467,10 @@ func (d *daemon) ask(ctx context.Context, user, line string) ([]string, error) {
 // not tell what is an answer and what is not. Whoever
 // follows the log sees that user sent it, unless user is empty.
 //
-// If Minecraft owes an answer to our own list, the first one is left out. But if this
-// is a list too and there is no other answer, that one is for it.
+// If Minecraft owes an answer to our own list, it is left out, unless this asks for the same.
 func (d *daemon) askLocked(user, line string) ([]string, error) {
-	late := d.owesList(runOf(d.sup.Snapshot()))
+	same := strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(line), "/"), "minecraft:") == "list uuids"
+	late := !same && d.owesList(runOf(d.sup.Snapshot()))
 	output, cancel := d.sup.Subscribe()
 	defer cancel()
 	if err := d.sup.Send(line); err != nil {
@@ -481,25 +480,18 @@ func (d *daemon) askLocked(user, line string) ([]string, error) {
 		d.sent.add(user, line)
 	}
 	var lines []string
-	owed, at := "", 0 // the line that was left out, and where it goes
-	reply := func() []string {
-		if owed != "" && strings.TrimPrefix(strings.TrimSpace(line), "/") == "list" && !slices.ContainsFunc(lines, isListAnswer) {
-			return slices.Insert(lines, at, owed)
-		}
-		return lines
-	}
 	size := 0
 	dropping := false // the last line with a prefix was not of the answer
 	end := time.After(d.o.maxReply)
 	for size < maxReplyBytes {
 		var silence <-chan time.Time // a busy Minecraft may take a while to begin its answer
-		if len(lines) > 0 || owed != "" {
+		if len(lines) > 0 {
 			silence = time.After(d.o.quiet)
 		}
 		select {
 		case l := <-output:
 			if late && isListAnswer(l) {
-				late, owed, at = false, l, len(lines)
+				late = false
 				continue
 			}
 			// A line without a prefix goes with the one before it, as the lines of a
@@ -513,14 +505,14 @@ func (d *daemon) askLocked(user, line string) ([]string, error) {
 			lines = append(lines, l)
 			size += len(l) + 1
 		case <-silence:
-			return reply(), nil
+			return lines, nil
 		case <-end:
-			return reply(), nil
+			return lines, nil
 		case <-d.ops.base.Done():
-			return reply(), nil
+			return lines, nil
 		}
 	}
-	return reply(), nil
+	return lines, nil
 }
 
 var (

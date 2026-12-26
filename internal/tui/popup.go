@@ -894,7 +894,7 @@ func (m *model) popupHints() []hint {
 		}
 	}
 	if m.popup.focus == onList && s.list != nil {
-		accept = s.list.accept
+		choose, accept = popupKeys.of("up")+popupKeys.of("down"), s.list.accept
 	}
 	if s.menu { // on its Close, Enter closes it
 		accept = m.p.T("tui.popup.open")

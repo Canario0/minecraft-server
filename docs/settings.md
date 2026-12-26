@@ -66,7 +66,7 @@ says so.
 Turning `white-list` on also puts the administrators in the [whitelist](players.md#the-whitelist).
 
 If `server.properties` has no `white-list` line, the tab shows `false`, but Minecraft takes the default
-of its version (`true` from 26.4) and writes it at its next start.
+of its version (`true` from 26.3) and writes it at its next start.
 
 ## Interface
 

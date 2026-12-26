@@ -226,7 +226,7 @@ func (d *maintenanceDialog) ask(m *model) tea.Cmd {
 		list, err := players.Players(ctx)
 		msg.adminsKnown = err == nil
 		for _, p := range list.Players {
-			if p.Level > 0 && !p.Other {
+			if p.Level > 0 && (p.Online || !list.OnlineKnown) { // else who plays with that name is another account
 				msg.admins = append(msg.admins, p.Name)
 			}
 		}

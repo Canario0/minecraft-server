@@ -368,7 +368,7 @@ func TestATypoIsAnError(t *testing.T) {
 		m.install()
 		m.whitelistOff()
 		m.fakeAlso("FAKE_UNKNOWN=Nobody")
-		want := "players.not_seen"
+		want := "players.no_account"
 		if stopped {
 			m.saveState(stoppedNow(t))
 			want = "players.start_first"
@@ -388,7 +388,7 @@ func TestATypoIsAnError(t *testing.T) {
 				continue
 			}
 			why := wantFailed(t, err, "Nobody")
-			if why[0].Key != want || !stopped && why[0].Args[0] != "That player does not exist" {
+			if why[0].Key != want {
 				t.Errorf("%s: why %+v", action, why)
 			}
 		}
@@ -491,21 +491,21 @@ func TestTheWarningGoesWithTheAnswer(t *testing.T) {
 			t.Errorf("level %d: why %+v", level, why)
 			continue
 		}
-		if inner, _ := i18n.Embedded(why[0].Args[0]); len(inner) != 1 || inner[0].Key != "players.not_seen" || inner[0].Args[0] != "That player does not exist" {
+		if inner, _ := i18n.Embedded(why[0].Args[0]); len(inner) != 1 || inner[0].Key != "players.no_account" {
 			t.Errorf("level %d: the answer %+v", level, inner)
 		}
 	}
 }
 
-// Each account has a row, and the one that the commands do not reach says so. What they take
-// away of the other is done, whatever that one keeps.
+// Each account has a row. What the commands take away of the one that they reach is done,
+// whatever the other keeps.
 func TestTwoAccountsWithAName(t *testing.T) {
 	t.Parallel()
 	m, r := withLists(t, false, map[string]string{
 		roster.OpsFile:   `[{"uuid":"former","name":"Ana","level":4},{"uuid":"now","name":"Ana","level":2}]`,
 		roster.KnownFile: cached("now", "Ana", future),
 	})
-	want := []api.Player{{Name: "Ana", UUID: "now", Level: 2}, {Name: "Ana", UUID: "former", Other: true, Level: 4}}
+	want := []api.Player{{Name: "Ana", UUID: "former", Level: 4}, {Name: "Ana", UUID: "now", Level: 2}}
 	if got := r.roster().Players; !slices.Equal(got, want) {
 		t.Errorf("players %+v", got)
 	}

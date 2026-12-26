@@ -473,10 +473,7 @@ func (o *onboardingScreen) fields(m *model) []field {
 	case stepAccess:
 		all = append(all, field{kind: fieldList}, field{kind: fieldList, option: 1}, field{kind: fieldAdmin, texts: true}, field{kind: fieldHardcore})
 	case stepBackups:
-		all = append(all, field{kind: fieldEvery})
-		if o.backups.every > 0 {
-			all = append(all, field{kind: fieldKeep})
-		}
+		all = append(all, field{kind: fieldEvery}, field{kind: fieldKeep})
 	default:
 		if !m.recovering() {
 			all = append(all, field{kind: fieldEULA})

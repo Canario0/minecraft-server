@@ -138,6 +138,21 @@ func whileItGoesOn[T any](t *testing.T, what string, count *atomic.Int64, ended 
 	}
 }
 
+// whileItWorks is eventually for what an operation does: it goes on for as long as the one in
+// progress does.
+func (r *running) whileItWorks(what string, ok func() bool) {
+	r.t.Helper()
+	var last api.Operation
+	for end := time.Now().Add(patience); !ok(); time.Sleep(2 * time.Millisecond) {
+		if op := r.d.ops.show(); op != nil && *op != last {
+			last, end = *op, time.Now().Add(patience)
+		}
+		if time.Now().After(end) {
+			testutil.Stuck(r.t, "the wait for "+what)
+		}
+	}
+}
+
 // machine is a computer where mcsctl is installed.
 type machine struct {
 	t    *testing.T

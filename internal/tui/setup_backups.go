@@ -75,7 +75,7 @@ func (b *backupChoice) everySetting() string {
 }
 
 func (b *backupChoice) keepSetting() *int {
-	if !b.movedKeep || b.every == 0 {
+	if !b.movedKeep {
 		return nil
 	}
 	keep := b.keep
@@ -101,9 +101,7 @@ func (m *model) backupsStep(w int) (b block) {
 	every, keep := m.p.T("tui.setup.backups.every"), m.p.T("tui.setup.backups.keep")
 	size := max(width(every), width(keep))
 	m.choiceRow(&b, 0, f.kind == fieldEvery, pad(every, size)+"  ‹ "+m.every(o.backups.every)+" ›", m.look.cyan, "", w)
-	if o.backups.every > 0 {
-		m.choiceRow(&b, 1, f.kind == fieldKeep, pad(keep, size)+"  ‹ "+strconv.Itoa(o.backups.keep)+" ›", m.look.cyan, "", w)
-	}
+	m.choiceRow(&b, 1, f.kind == fieldKeep, pad(keep, size)+"  ‹ "+strconv.Itoa(o.backups.keep)+" ›", m.look.cyan, "", w)
 	b.add("")
 	m.dimRows(&b, m.p.T("tui.setup.backups.info"), w)
 	return b
@@ -112,8 +110,9 @@ func (m *model) backupsStep(w int) (b block) {
 // backupsLine is what the summary says of them.
 func (m *model) backupsLine() string {
 	o := m.ob
+	keep := strconv.Itoa(o.backups.keep)
 	if o.backups.every == 0 {
-		return m.p.T("tui.setup.backups.off")
+		return m.p.T("tui.setup.backups.off", keep)
 	}
-	return m.p.T("tui.setup.backups.value", m.every(o.backups.every), strconv.Itoa(o.backups.keep))
+	return m.p.T("tui.setup.backups.value", m.every(o.backups.every), keep)
 }

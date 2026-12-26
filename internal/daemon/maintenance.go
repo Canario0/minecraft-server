@@ -24,9 +24,9 @@ func (d *daemon) MaintenancePlan(_ context.Context, on bool) (api.MaintenancePla
 	if err != nil {
 		return api.MaintenancePlan{}, err
 	}
-	plan := api.MaintenancePlan{Players: d.playersNow(runOf(d.sup.Snapshot()))}
-	plan.Asks, err = d.maintenanceAsks(m, on, plan.Players)
-	return plan, err
+	players, who := d.playingNow(runOf(d.sup.Snapshot()))
+	asks, err := d.maintenanceAsks(m, on, who)
+	return api.MaintenancePlan{Players: players, Asks: asks}, err
 }
 
 // SetMaintenance goes on if the client leaves.
@@ -98,7 +98,8 @@ func (d *daemon) canSetMaintenance(r api.MaintenanceRequest) (running bool, err 
 		return false, supervisor.ErrNotRunning
 	}
 	if !r.Agreed {
-		asks, err := d.maintenanceAsks(m, r.On, d.playersNow(runOf(now)))
+		_, who := d.playingNow(runOf(now))
+		asks, err := d.maintenanceAsks(m, r.On, who)
 		if err != nil {
 			return false, err
 		}
@@ -144,9 +145,9 @@ func (d *daemon) readyForMaintenance(on bool) (*maintenance, error) {
 }
 
 // maintenanceAsks is what somebody has to agree to: that nobody can join, or that opening
-// disconnects administrators, who may be playing if players does not say it. If it cannot be read
+// disconnects administrators, who may be playing if it is not known who is. If it cannot be read
 // who they are, opening does not ask.
-func (d *daemon) maintenanceAsks(m *maintenance, on bool, players *api.Players) ([]i18n.Message, error) {
+func (d *daemon) maintenanceAsks(m *maintenance, on bool, who []roster.Entry) ([]i18n.Message, error) {
 	admins, err := d.administrators()
 	if err != nil {
 		if !on {
@@ -179,9 +180,7 @@ func (d *daemon) maintenanceAsks(m *maintenance, on bool, players *api.Players) 
 	l := d.lists()
 	var out []string
 	for _, a := range admins {
-		playing := players == nil || players.Names == nil ||
-			slices.ContainsFunc(players.Names, func(name string) bool { return l.among([]roster.Entry{a}, name) })
-		if playing && !slices.ContainsFunc(back, a.SameAccount) {
+		if (who == nil || slices.ContainsFunc(who, a.SameAccount)) && !slices.ContainsFunc(back, a.SameAccount) {
 			out = append(out, l.present(a))
 		}
 	}

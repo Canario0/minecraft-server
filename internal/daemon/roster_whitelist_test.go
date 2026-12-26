@@ -18,8 +18,8 @@ import (
 )
 
 const (
-	twoOps = `[{"uuid":"1","name":"Ana","level":4,"bypassesPlayerLimit":true},{"uuid":"2","name":"Luis","level":1}]`
-	anaIn  = `[{"uuid":"1","name":"Old_Ana","note":"since the beginning"}]`
+	twoOps = `[{"uuid":"00000001-0000-4000-8000-000000000000","name":"Ana","level":4,"bypassesPlayerLimit":true},{"uuid":"00000002-0000-4000-8000-000000000000","name":"Luis","level":1}]`
+	anaIn  = `[{"uuid":"00000001-0000-4000-8000-000000000000","name":"Old_Ana","note":"since the beginning"}]`
 )
 
 // openServer is a server without its whitelist, with two administrators, of whom Ana is in it
@@ -86,7 +86,7 @@ func TestWhitelistOnAddsTheAdministrators(t *testing.T) {
 	}
 	kept := func(t *testing.T, m *machine) {
 		t.Helper()
-		if list := m.list(roster.WhitelistFile); !strings.Contains(list, "since the beginning") || !strings.Contains(list, `"uuid": "2"`) {
+		if list := m.list(roster.WhitelistFile); !strings.Contains(list, "since the beginning") || !strings.Contains(list, `"uuid": "00000002-0000-4000-8000-000000000000"`) {
 			t.Errorf("whitelist %s", list)
 		}
 		if got := m.list(roster.OpsFile); !strings.Contains(got, `"bypassesPlayerLimit":true`) {
@@ -104,7 +104,7 @@ func TestWhitelistOnAddsTheAdministrators(t *testing.T) {
 		}
 		must(t, r.set("white-list", "true")) // again
 		m.gameWrites(held, nil)
-		m.writeList(roster.OpsFile, strings.TrimSuffix(twoOps, "]")+`,{"uuid":"3","name":"Eva","level":2}]`) // /op Eva
+		m.writeList(roster.OpsFile, strings.TrimSuffix(twoOps, "]")+`,{"uuid":"00000003-0000-4000-8000-000000000000","name":"Eva","level":2}]`) // /op Eva
 		restart(t, r)
 		m.wantListed("Eva", "Luis", "Old_Ana")
 		if m.addedBy(me(t), "Luis") != 1 || m.addedBy(me(t), "Eva") != 1 || m.addedBy(me(t), "Ana") != 0 {
@@ -287,7 +287,7 @@ func TestWhitelistOnAddsTheAdministrators(t *testing.T) {
 	t.Run("one that has no account", func(t *testing.T) {
 		t.Parallel()
 		m, r := openServer(t, true)
-		m.writeList(roster.OpsFile, `[{"name":"Eva","level":4},{"uuid":"2","name":"Luis","level":1}]`)
+		m.writeList(roster.OpsFile, `[{"name":"Eva","level":4},{"uuid":"00000002-0000-4000-8000-000000000000","name":"Luis","level":1}]`)
 		must(t, r.set("white-list", "true"))
 		m.wantListed("Luis", "Old_Ana")
 		if got := m.leftOut(); len(got) != 1 || !strings.Contains(m.leftOutLog(), "Eva") || strings.Contains(m.leftOutLog(), "Luis") {

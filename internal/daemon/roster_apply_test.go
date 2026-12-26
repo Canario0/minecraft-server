@@ -179,8 +179,8 @@ func TestApplyPlayersLive(t *testing.T) {
 	t.Parallel()
 	m := newMachine(t)
 	newGame(t, m, "Eva", "Zoe", "Max")
-	m.writeList(roster.WhitelistFile, `[{"uuid":"1","name":"Eva"},{"uuid":"2","name":"Zoe"},{"uuid":"3","name":"Max"}]`)
-	m.writeList(roster.KnownFile, cached("3", "Max", future))
+	m.writeList(roster.WhitelistFile, `[{"uuid":"00000001-0000-4000-8000-000000000000","name":"Eva"},{"uuid":"00000002-0000-4000-8000-000000000000","name":"Zoe"},{"uuid":"00000003-0000-4000-8000-000000000000","name":"Max"}]`)
+	m.writeList(roster.KnownFile, cached("00000003-0000-4000-8000-000000000000", "Max", future))
 	r := m.boot()
 	r.until("running")
 	playing := func(name string) bool { return r.player(name).Online }
@@ -213,7 +213,7 @@ func TestApplyPlayersLive(t *testing.T) {
 		t.Errorf("already so: %q, %v", did(ps), err)
 	}
 	_, err = r.changePlayers(api.PlayerChange{Name: "Eva", Action: api.Kick})
-	if why := wantFailed(t, err, "Eva"); why[0].Key != "players.not_seen" || !strings.Contains(why[0].Args[0], "No player was found") {
+	if why := wantFailed(t, err, "Eva"); why[0].Key != "players.not_playing" || len(r.commanded()) != len(want) {
 		t.Errorf("who does not play: %+v", why)
 	}
 }
@@ -229,7 +229,7 @@ func TestOneUnknownNameAmongSeveral(t *testing.T) {
 	add := func(name string) api.PlayerChange { return api.PlayerChange{Name: name, Action: api.WhitelistAdd} }
 	ps, err := r.changePlayers(add("Ana"), add("Nobody"), add("Luis"), api.PlayerChange{Name: "Nobody", Action: api.Op})
 	for _, why := range wantFailed(t, err, "Nobody", "Nobody") {
-		if why.Key != "players.not_seen" || why.Args[0] != "That player does not exist" {
+		if why.Key != "players.no_account" {
 			t.Errorf("why %+v", why)
 		}
 	}
@@ -241,6 +241,20 @@ func TestOneUnknownNameAmongSeveral(t *testing.T) {
 	}
 	if slices.Contains(r.commanded(), "op Nobody") {
 		t.Error("it went on with who could not be listed")
+	}
+}
+
+// Vanilla without Mojang accounts stores a name that it does not know in lower case.
+func TestNameAsMinecraftStoresIt(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t)
+	m.install()
+	m.writeList("profiles.json", `[{"uuid":"00000001-0000-4000-8000-000000000000","name":"zoe"}]`)
+	r := m.boot()
+	r.until("running")
+	ps, err := r.changePlayers(api.PlayerChange{Name: "Zoe", Action: api.WhitelistAdd}, api.PlayerChange{Name: "Zoe", Action: api.Op})
+	if want := []string{"players.did_whitelist_add zoe", "players.did_op zoe 2"}; err != nil || !slices.Equal(did(ps), want) {
+		t.Errorf("did %q, %v", did(ps), err)
 	}
 }
 
@@ -626,7 +640,7 @@ func TestKickKnowsWhoPlaysFirst(t *testing.T) {
 	sent := len(r.commanded())
 	r.shutdown()
 	m.o.rosterWait = 300 * time.Millisecond
-	g.have("Luis, the Great") // the names cannot be told apart
+	g.have("\x1b[2J") // a name that cannot be shown
 	r = m.boot()
 	r.until("running")
 	_, err = r.changePlayers(api.PlayerChange{Name: "Luis", Action: api.Kick})

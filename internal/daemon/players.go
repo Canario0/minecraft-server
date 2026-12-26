@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -18,6 +19,7 @@ import (
 	"github.com/Canario0/minecraft-server/internal/logs"
 	"github.com/Canario0/minecraft-server/internal/mcout"
 	"github.com/Canario0/minecraft-server/internal/ping"
+	"github.com/Canario0/minecraft-server/internal/roster"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
 	"github.com/Canario0/minecraft-server/internal/trylock"
 )
@@ -53,7 +55,8 @@ type players struct {
 type question struct {
 	of     javaRun
 	done   chan struct{}
-	answer *api.Players // valid once done is closed
+	answer *api.Players // valid once done is closed, as who
+	who    []roster.Entry
 }
 
 // gameAddress is where the server in dir will listen, or "" if its settings cannot
@@ -79,8 +82,14 @@ func gameAddress(dir string) string {
 
 // playersNow returns nil if it is not known how many there are.
 func (d *daemon) playersNow(of javaRun) *api.Players {
+	players, _ := d.playingNow(of)
+	return players
+}
+
+// playingNow is playersNow with the account of each, or nil if it is not known who they are.
+func (d *daemon) playingNow(of javaRun) (*api.Players, []roster.Entry) {
 	if of == (javaRun{}) {
-		return nil
+		return nil, nil
 	}
 	p := &d.players
 	p.mu.Lock()
@@ -96,9 +105,9 @@ func (d *daemon) playersNow(of javaRun) *api.Players {
 	}
 	<-q.done
 	if runOf(d.sup.Snapshot()) != of { // another server may have answered
-		return nil
+		return nil, nil
 	}
-	return q.answer
+	return q.answer, q.who
 }
 
 // find answers q: the count comes from a ping, which leaves nothing in the log of
@@ -122,17 +131,23 @@ func (d *daemon) find(q *question) {
 	}
 	q.answer = &api.Players{Online: res.Online, Max: res.Max, Names: []string{}}
 	if res.Online == 0 {
+		q.who = []roster.Entry{}
 		return
 	}
-	q.answer.Names, _ = d.list(ctx, q.of)
-	if q.answer.Names != nil { // it is newer
-		q.answer.Online = len(q.answer.Names)
+	if q.who, _ = d.list(ctx, q.of); q.who == nil {
+		q.answer.Names = nil
+		return
+	}
+	q.answer.Online = len(q.who) // it is newer
+	for _, e := range q.who {
+		q.answer.Names = append(q.answer.Names, e.Name)
 	}
 }
 
-// list returns the names of the players, or nil if they cannot be told apart, and whether
-// Minecraft has answered in time.
-func (d *daemon) list(ctx context.Context, of javaRun) (names []string, answered bool) {
+// list returns who plays, or nil if they cannot be told apart, and whether Minecraft has
+// answered in time. It asks for the accounts too, as without them the names have the prefix of
+// their team.
+func (d *daemon) list(ctx context.Context, of javaRun) (who []roster.Entry, answered bool) {
 	if d.owesList(of) {
 		return nil, false // its answer would pass for the one to another list
 	}
@@ -149,20 +164,21 @@ func (d *daemon) list(ctx context.Context, of javaRun) (names []string, answered
 	if runOf(d.sup.Snapshot()) != of { // the wait was long
 		return nil, false
 	}
+	line, _ := d.gameCommand("list uuids") // without the manifest, the short name serves too
 	lines, leave := d.sup.Subscribe()
 	unsent := make(chan struct{}) // closed if Minecraft will never read it
 	go func() {                   // it can wait for longer than ctx
 		// ErrNotSent wraps ErrNotReading but will never be read.
-		if err := d.sup.Send("list"); err != nil && (!errors.Is(err, supervisor.ErrNotReading) || errors.Is(err, supervisor.ErrNotSent)) {
+		if err := d.sup.Send(line); err != nil && (!errors.Is(err, supervisor.ErrNotReading) || errors.Is(err, supervisor.ErrNotSent)) {
 			close(unsent)
 		}
 	}()
 	for {
 		select {
 		case line := <-lines:
-			if names, ok := listAnswer(line); ok {
+			if who, ok := listAnswer(line); ok {
 				leave()
-				return names, true
+				return who, true
 			}
 		case <-unsent:
 			leave()
@@ -220,12 +236,12 @@ func (d *daemon) owesList(of javaRun) bool {
 
 var (
 	listLine = regexp.MustCompile(`^There are (\d+) of a max of \d+ players online:(.*)$`)
-	withUUID = regexp.MustCompile(` \([0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\)$`)
+	withUUID = regexp.MustCompile(` (.+?) \(([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\)(?:,|$)`)
 )
 
 // listAnswer is parsePlayerList for a whole line of the log or the console. Chat begins
 // with who writes it, so it never matches.
-func listAnswer(line string) (names []string, ok bool) {
+func listAnswer(line string) (who []roster.Entry, ok bool) {
 	l, ok := mcout.Parse(line)
 	if !ok || !l.Server() {
 		return nil, false
@@ -233,33 +249,30 @@ func listAnswer(line string) (names []string, ok bool) {
 	return parsePlayerList(l.Text)
 }
 
-// isListAnswer says whether a line of the console is the answer to list.
+// isListAnswer says whether a line of the console is the answer to list uuids.
 func isListAnswer(line string) bool {
 	_, ok := listAnswer(line)
 	return ok
 }
 
-// parsePlayerList reads the answer to list, without the prefix of the log. ok is
-// whether it is one. If the names cannot be told apart, because one has a comma,
-// they are nil. The names are ready to be shown.
-func parsePlayerList(line string) (names []string, ok bool) {
+// parsePlayerList reads the answer to list uuids, without the prefix of the log. ok is
+// whether it is one: that to list only passes for it when nobody plays. If the players
+// cannot be told apart, they are nil. The names are ready to be shown.
+func parsePlayerList(line string) (who []roster.Entry, ok bool) {
 	m := listLine.FindStringSubmatch(line)
-	if m == nil || withUUID.MatchString(m[2]) {
+	if m == nil {
 		return nil, false
 	}
 	if m[1] == "0" {
-		return []string{}, true
+		return []roster.Entry{}, true
 	}
-	names = strings.Split(strings.TrimPrefix(m[2], " "), ", ")
-	if strconv.Itoa(len(names)) != m[1] {
-		return nil, true
+	for _, p := range withUUID.FindAllStringSubmatch(m[2], -1) {
+		who = append(who, roster.Entry{UUID: p[2], Name: strings.TrimSpace(logs.Sanitize(p[1]))})
 	}
-	for i, name := range names {
-		if names[i] = strings.TrimSpace(logs.Sanitize(name)); names[i] == "" {
-			return nil, true
-		}
+	if strconv.Itoa(len(who)) != m[1] || slices.ContainsFunc(who, func(e roster.Entry) bool { return e.Name == "" }) {
+		return nil, who != nil
 	}
-	return names, true
+	return who, true
 }
 
 // kickAnswer reads the answer to a kick: whether somebody was disconnected, if it can be told.

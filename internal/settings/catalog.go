@@ -85,7 +85,7 @@ var Catalog = []Item{
 
 	{Key: "max-players", File: Properties, Group: Minecraft, Kind: Int, Min: 1, Max: 1000, Restart: true, Default: "20"},
 	// Turning it on also turns on enforce-whitelist, unless the person has asked for it otherwise: see instance.Companions.
-	// Its default depends on the version: false before 26.4, true from it. setup always
+	// Its default depends on the version: false before 26.3, true from it. setup always
 	// writes it, so the default only shows in a file without the line, edited by hand,
 	// until Minecraft starts and writes its own (README, settings).
 	{Key: "white-list", File: Properties, Group: Minecraft, Kind: Bool, Restart: true, Default: "false"},

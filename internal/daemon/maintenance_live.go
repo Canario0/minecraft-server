@@ -151,8 +151,7 @@ func (d *daemon) kickFirst(user string, m *maintenance) func() error {
 }
 
 // kickOthers has Minecraft disconnect everybody but the administrators and those in the
-// whitelist, as they are now. Minecraft chooses who: the names in list may have the prefix of a
-// team. some is whether there was anybody.
+// whitelist, as they are now. Minecraft chooses who. some is whether there was anybody.
 func (d *daemon) kickOthers(user string, m *maintenance) (some bool, err error) {
 	stay, err := d.administrators()
 	if err != nil {
@@ -166,7 +165,7 @@ func (d *daemon) kickOthers(user string, m *maintenance) (some bool, err error) 
 	if err != nil {
 		return false, err
 	}
-	kick, err := d.kickCommand()
+	kick, err := d.gameCommand("kick")
 	if err != nil {
 		return false, err
 	}
@@ -182,14 +181,14 @@ func (d *daemon) kickOthers(user string, m *maintenance) (some bool, err error) 
 	return some, nil
 }
 
-// kickCommand is the kick of Minecraft, which a plugin of Paper may replace. The others do not
+// gameCommand is a command of Minecraft, which a plugin of Paper may replace. The others do not
 // know its long name.
-func (d *daemon) kickCommand() (string, error) {
+func (d *daemon) gameCommand(command string) (string, error) {
 	m, err := d.manifest()
 	if m.Loader == "paper" {
-		return "minecraft:kick", err
+		return "minecraft:" + command, err
 	}
-	return "kick", err
+	return command, err
 }
 
 // everybodyBut is the selector of who is playing and is not one of stay. It minds capitals. A

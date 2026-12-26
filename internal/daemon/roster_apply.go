@@ -427,9 +427,15 @@ func (d *daemon) changePlayer(user string, job playersJob, c api.PlayerChange, d
 		_, err = d.tell(user, c, done(c))
 	}
 	if err == nil {
-		did("players.did_"+c.Action, c.Name)
+		did("players.did_"+c.Action, d.nameNow(c.Name))
 	}
 	return err
+}
+
+// nameNow is name as Minecraft has it, which for who has no account may be in lower case.
+func (d *daemon) nameNow(name string) string {
+	l := d.lists()
+	return l.present(l.account(name))
 }
 
 // ban bans for ever. Minecraft leaves a ban with an end as it is, so that one goes first.
@@ -510,7 +516,7 @@ func (d *daemon) makeOp(user string, job playersJob, c api.PlayerChange, did fun
 	if !already && (level > job.opLevel || c.Level != 0 && level != c.Level) {
 		return d.takeBack(user, c.Name, level, job.opLevel)
 	}
-	did("players.did_"+api.Op, c.Name, strconv.Itoa(level))
+	did("players.did_"+api.Op, d.nameNow(c.Name), strconv.Itoa(level))
 	return nil
 }
 
@@ -522,7 +528,7 @@ func (d *daemon) listAdmin(user string, job playersJob, name string, did func(ke
 	}
 	sent, err := d.tell(user, api.PlayerChange{Name: name, Action: api.WhitelistAdd}, listed)
 	if sent && err == nil {
-		did("players.did_"+api.WhitelistAdd, name)
+		did("players.did_"+api.WhitelistAdd, d.nameNow(name))
 	}
 	return err
 }
@@ -586,12 +592,12 @@ func (d *daemon) kick(user, name, line string) error {
 	if err != nil {
 		return err
 	}
+	if !was {
+		return api.Fail(http.StatusConflict, "players.not_playing")
+	}
 	answer, err := d.say(user, line)
 	if err != nil {
 		return err
-	}
-	if !was {
-		return notSeen(answer)
 	}
 	return d.await(answer, func() (bool, error) {
 		is, known := d.onlineNow(name)
@@ -601,10 +607,10 @@ func (d *daemon) kick(user, name, line string) error {
 
 // isOnline reports whether name is playing, once it can be known, for a limited time.
 func (d *daemon) isOnline(name string) (bool, error) {
-	names, _ := d.whoPlays()
+	who, _ := d.whoPlays()
 	switch {
-	case names != nil:
-		return slices.ContainsFunc(names, func(n string) bool { return roster.Same(n, name) }), nil
+	case who != nil:
+		return named(who, name), nil
 	case d.sup.Snapshot().Phase != supervisor.Running:
 		return false, supervisor.ErrNotRunning
 	}
@@ -612,22 +618,26 @@ func (d *daemon) isOnline(name string) (bool, error) {
 }
 
 func (d *daemon) onlineNow(name string) (is, known bool) {
-	names, _ := d.namesNow()
-	return slices.ContainsFunc(names, func(n string) bool { return roster.Same(n, name) }), names != nil
+	who, _ := d.whoNow()
+	return named(who, name), who != nil
 }
 
-// whoPlays is namesNow, once Minecraft answers, for a limited time.
-func (d *daemon) whoPlays() (names []string, answered bool) {
+func named(who []roster.Entry, name string) bool {
+	return slices.ContainsFunc(who, func(e roster.Entry) bool { return roster.Same(e.Name, name) })
+}
+
+// whoPlays is whoNow, once Minecraft answers, for a limited time.
+func (d *daemon) whoPlays() (who []roster.Entry, answered bool) {
 	for end := time.Now().Add(d.rosterWait()); ; time.Sleep(10 * d.o.poll) { // each try is in Minecraft's log
-		names, answered = d.namesNow()
+		who, answered = d.whoNow()
 		if answered || d.sup.Snapshot().Phase != supervisor.Running || time.Now().After(end) || d.ops.base.Err() != nil {
-			return names, answered
+			return who, answered
 		}
 	}
 }
 
-// namesNow is list for the Minecraft of now.
-func (d *daemon) namesNow() (names []string, answered bool) {
+// whoNow is list for the Minecraft of now.
+func (d *daemon) whoNow() (who []roster.Entry, answered bool) {
 	run := runOf(d.sup.Snapshot())
 	if run == (javaRun{}) {
 		return nil, false
@@ -717,6 +727,9 @@ func notSeen(answer []string) error {
 	for _, line := range answer {
 		if l, ok := mcout.Parse(line); ok {
 			line = l.Text
+		}
+		if line == "That player does not exist" { // the rest is of Java
+			return api.Fail(http.StatusNotFound, "players.no_account")
 		}
 		said = append(said, line)
 	}

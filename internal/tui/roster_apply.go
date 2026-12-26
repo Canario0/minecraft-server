@@ -149,7 +149,7 @@ func (s *playersScreen) inPlan(m *model, plan api.PlayersPlan, c api.PlayerChang
 
 // apply does what plan says and nothing else, and follows it.
 func (s *playersScreen) apply(m *model, plan api.PlayersPlan) tea.Cmd {
-	run, b := &opRun{kind: "players", id: api.NewID(), asked: len(plan.Changes)}, s.service
+	run, b := &opRun{kind: "players", id: api.NewID(), players: plan.Changes}, s.service
 	s.failed, s.applying, s.button = nil, run, 0
 	req := api.ApplyPlayersRequest{ID: run.id, Changes: plan.Changes, Restart: plan.Restart}
 	return m.runOp(run, func(ctx context.Context) error { return b.ApplyPlayers(ctx, req, run.on) })
@@ -307,7 +307,7 @@ func (r *opRun) didText(m *model) string {
 		if slices.ContainsFunc(r.did, func(step i18n.Message) bool { return step.Key == "players.same" }) { // it does not say which
 			return m.p.T("tui.players.did_all")
 		}
-		return m.p.T("tui.players.did", strconv.Itoa(r.asked))
+		return m.p.T("tui.players.did", strconv.Itoa(len(r.players)))
 	}
 	said := make([]string, len(r.did))
 	for i, step := range r.did {

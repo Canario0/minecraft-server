@@ -23,8 +23,8 @@ import (
 
 // The lists of an older server, with another administrator and another friend.
 const (
-	oldOps    = `[{"uuid":"8","name":"Zoe","level":4}]`
-	oldFriend = `[{"uuid":"9","name":"Pep","note":"in the backup"}]`
+	oldOps    = `[{"uuid":"00000008-0000-4000-8000-000000000000","name":"Zoe","level":4}]`
+	oldFriend = `[{"uuid":"00000009-0000-4000-8000-000000000000","name":"Pep","note":"in the backup"}]`
 )
 
 // closedWithABackup is a server in maintenance with a backup of the older one, whose whitelist

@@ -5,6 +5,8 @@ package daemon
 import (
 	"slices"
 	"testing"
+
+	"github.com/Canario0/minecraft-server/internal/roster"
 )
 
 func TestUnknownLinesDegrade(t *testing.T) {
@@ -23,19 +25,19 @@ func TestUnknownLinesDegrade(t *testing.T) {
 	})
 	t.Run("listAnswer", func(t *testing.T) {
 		for _, tt := range []struct {
-			line  string
-			names []string
-			ok    bool
+			line string
+			who  []roster.Entry
+			ok   bool
 		}{
 			{"[12:00:01] [Server thread/INFO]: There are 1/20 players online: a", nil, false},
-			{"[12:00:01] [Server thread/INFO]: System chat: There are 0 of a max of 20 players online: ", []string{}, true},
-			{"[12:00:01] [Server thread/NOTICE]: There are 1 of a max of 20 players online: a", []string{"a"}, true},
-			{"[12:00:01] [Worker/INFO]: There are 1 of a max of 20 players online: a", nil, false},
+			{"[12:00:01] [Server thread/INFO]: System chat: There are 0 of a max of 20 players online: ", []roster.Entry{}, true},
+			{"[12:00:01] [Server thread/NOTICE]: There are 1 of a max of 20 players online: a (1a2b3c4d-0000-3000-8000-000000000001)", []roster.Entry{{UUID: "1a2b3c4d-0000-3000-8000-000000000001", Name: "a"}}, true},
+			{"[12:00:01] [Worker/INFO]: There are 1 of a max of 20 players online: a (1a2b3c4d-0000-3000-8000-000000000001)", nil, false},
 			{"garbage", nil, false},
 		} {
-			names, ok := listAnswer(tt.line)
-			if ok != tt.ok || !slices.Equal(names, tt.names) || (names == nil) != (tt.names == nil) {
-				t.Errorf("%q: %q %v", tt.line, names, ok)
+			who, ok := listAnswer(tt.line)
+			if ok != tt.ok || !slices.Equal(who, tt.who) || (who == nil) != (tt.who == nil) {
+				t.Errorf("%q: %q %v", tt.line, who, ok)
 			}
 		}
 	})

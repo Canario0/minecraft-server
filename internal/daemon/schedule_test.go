@@ -69,7 +69,7 @@ func (r *running) automatic() []string {
 func (r *running) wantAutomatic(n int) []string {
 	r.t.Helper()
 	var ids []string
-	eventually(r.t, "the automatic backups", func() bool { ids = r.automatic(); return len(ids) >= n })
+	r.whileItWorks("the automatic backups", func() bool { ids = r.automatic(); return len(ids) >= n })
 	if len(ids) != n {
 		r.t.Fatalf("%d automatic backups, want %d", len(ids), n)
 	}
@@ -800,8 +800,11 @@ func (m *machine) running() *running {
 func (r *running) wantMods(m *machine, files ...string) {
 	r.t.Helper()
 	eventually(r.t, "the mods "+strings.Join(files, " "), func() bool {
-		st := r.status()
-		return slices.Equal(m.mods(), files) && st.Operation == nil && st.Phase == "running"
+		if !slices.Equal(m.mods(), files) {
+			return false
+		}
+		st := r.status() // after the folder: one from before the change says that nothing runs too
+		return st.Operation == nil && st.Phase == "running"
 	})
 }
 
