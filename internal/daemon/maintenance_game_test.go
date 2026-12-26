@@ -3,6 +3,7 @@
 package daemon
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -66,6 +67,34 @@ func TestAddedInTheGameIsKept(t *testing.T) {
 	m.wantListed("Ana", "Luis", "Pep", "Zoe")
 	r.open()
 	m.wantOpen(true, "Zoe")
+}
+
+// Eva is in the true whitelist too.
+func TestAddedInTheGameFromTheTrueWhitelistIsKept(t *testing.T) {
+	t.Parallel()
+	for _, stopped := range []bool{false, true} {
+		t.Run(fmt.Sprint("stopped ", stopped), func(t *testing.T) {
+			t.Parallel()
+			m, r := maintained{on: true, playing: []string{"Ana", "Eva"}, prepare: func(m *machine) {
+				m.writeList(roster.KnownFile, `[{"uuid":"3","name":"Eva","expiresOn":"`+future+`"}]`)
+			}}.boot(t)
+			r.close()
+			m.wantClosed()
+			r.inTheGame("whitelist add Eva", "whitelist off")
+			eventually(t, "it is open", func() bool { return r.status().Maintenance.Open })
+			m.game.have("Ana", "Eva", "Max")
+			if stopped {
+				must(t, r.Stop(t.Context(), api.StopOptions{}))
+			}
+			r.close()
+			m.wantListed("Ana", "Eva", "Luis")
+			if !stopped {
+				m.wantInside("Ana", "Eva")
+			}
+			r.open()
+			m.wantOpen(true)
+		})
+	}
 }
 
 // Who was added in the game is so also if they are made an administrator later.

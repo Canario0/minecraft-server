@@ -195,6 +195,7 @@ type Player struct {
 // PlayerList is who can join, who administers, who is banned and who plays.
 type PlayerList struct {
 	Whitelist   bool           `json:"whitelist"`
+	Maintenance bool           `json:"maintenance,omitempty"` // then the whitelist is the one that comes back at the end
 	Enforced    bool           `json:"enforced"`
 	OpLevel     int            `json:"op_level"`     // what /op gives
 	Offline     bool           `json:"offline"`      // online-mode=false: who joins has no account of Mojang

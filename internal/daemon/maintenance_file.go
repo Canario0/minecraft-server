@@ -31,6 +31,8 @@ type maintenance struct {
 	By        string          `json:"by"`        // who asked for the phase, or the last one that began
 	Reason    string          `json:"reason,omitempty"`
 	At        time.Time       `json:"at"`
+
+	again bool // it was closed already, so whitelist.json is the temporary one
 }
 
 func (d *daemon) maintenancePath() string {

@@ -43,7 +43,7 @@ func (d *daemon) readPlayers() (api.PlayerList, lists, error) {
 
 	l := d.lists()
 	if l.closed != nil {
-		out.Whitelist = l.closed.On
+		out.Whitelist, out.Maintenance = l.closed.On, true
 	}
 	found := l.people()
 	now := d.sup.Snapshot()

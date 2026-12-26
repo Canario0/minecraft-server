@@ -4,6 +4,7 @@ package daemon
 
 import (
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -342,6 +343,24 @@ func TestAutomaticUpdatesWaitForTheEnd(t *testing.T) {
 		t.Fatalf("mods %q", got)
 	}
 	r.open()
+	r.wantMods(m, "LiTh0002.jar")
+}
+
+func TestAutomaticUpdatesWaitIfMaintenanceIsNotKnown(t *testing.T) {
+	t.Parallel()
+	m, _, l, _ := autoMachine(t, "auto_mods = true\n"+wholeDay, nil, lithium1, lithium2)
+	m.game.have("Ana")
+	r := m.running()
+	r.wantHeld("update.held.players")
+	must(t, os.MkdirAll(filepath.Dir(m.maintenancePath()), 0o750))
+	must(t, os.WriteFile(m.maintenancePath(), []byte("[{"), 0o600))
+	m.game.have()
+	r.wantHeld("update.held.maintenance")
+	l.wait()
+	if got := m.mods(); !slices.Equal(got, []string{"lithium.jar"}) || r.beforeChanges() != 0 {
+		t.Fatalf("mods %q", got)
+	}
+	must(t, os.Remove(m.maintenancePath()))
 	r.wantMods(m, "LiTh0002.jar")
 }
 

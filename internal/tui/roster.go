@@ -679,7 +679,7 @@ func (s *playersScreen) already(c api.PlayerChange) bool {
 	switch c.Action {
 	case api.WhitelistAdd, api.WhitelistRemove:
 		file, so = roster.WhitelistFile, p.Listed == (c.Action == api.WhitelistAdd)
-		if c.Action == api.WhitelistRemove && s.markOfKind(s.accountOf(c), kindAdmin).Action == api.Op {
+		if c.Action == api.WhitelistRemove && !s.list.Maintenance && s.markOfKind(s.accountOf(c), kindAdmin).Action == api.Op {
 			so = false // the level gives it, if the whitelist is on by then
 		}
 	case api.Op:
@@ -712,7 +712,7 @@ func (s *playersScreen) after(p api.Player) api.Player {
 		case api.WhitelistAdd, api.WhitelistRemove:
 			p.Listed = c.Action == api.WhitelistAdd
 		case api.Op:
-			p.Level, p.Listed = c.Level, p.Listed || s.list.Whitelist // as the service does
+			p.Level, p.Listed = c.Level, p.Listed || present.OpGivesAccess(s.list) // as the service does
 		case api.Deop:
 			p.Level = 0
 		case api.Ban, api.Pardon:

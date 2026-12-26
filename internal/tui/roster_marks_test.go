@@ -608,6 +608,40 @@ func TestAccessTakenAwayStaysWithALevel(t *testing.T) {
 	r.onlyRead(s)
 }
 
+// During maintenance the service does not add a new administrator to the whitelist.
+func TestALevelGivesNoAccessDuringMaintenance(t *testing.T) {
+	t.Parallel()
+	list := someone()
+	list.Maintenance = true
+	s := rosterService(list)
+	r := inPlayers(t, s, "en", 80, 24)
+	const gives = "adds them to the whitelist"
+	r.menuOf("Marta")
+	r.press("Change level…")
+	r.opened("Level of Marta")
+	if r.says(gives) {
+		t.Errorf("choosing the level\n%s", r.text())
+	}
+	r.keys("esc")
+	op := api.PlayerChange{Name: "Marta", Action: api.Op, Level: 3}
+	r.m.roster.mark("Marta", op)
+	if got := r.m.roster.after(r.m.roster.person("Marta")); got.Listed || got.Level != 3 {
+		t.Errorf("Marta will be %+v", got)
+	}
+	if said := r.m.roster.inPlan(r.m, api.PlayersPlan{Changes: []api.PlayerChange{op}}, op); strings.Contains(said, gives) {
+		t.Errorf("the plan says %q", said)
+	}
+	r.menuOf("Marta")
+	if r.says(gives) {
+		t.Errorf("her menu\n%s", r.text())
+	}
+	r.press("Add to whitelist")
+	r.marked(op, api.PlayerChange{Name: "Marta", Action: api.WhitelistAdd})
+	r.m.roster.mark("Marta", api.PlayerChange{Action: api.WhitelistRemove}) // she is not in it
+	r.marked(op)
+	r.onlyRead(s)
+}
+
 // What was already so is seen however many marks there are.
 func TestAlreadySoIsSeen(t *testing.T) {
 	t.Parallel()

@@ -56,9 +56,9 @@ pregunta antes de hacerlo, salvo con `--yes`.
 
 Con la whitelist quitada, la lista enseña también hasta 50 jugadores que el servidor conoce.
 
-Con ella puesta, `op` también los añade a la whitelist, y `deop` los deja en ella. Un administrador puede
-entrar sin estar en ella, así que para que no entre no basta con `whitelist remove`: usa también `deop`.
-La pestaña hace lo mismo.
+Con ella puesta, `op` también los añade a la whitelist, menos durante el
+[mantenimiento](#mantenimiento). `deop` los deja en ella. Un administrador puede entrar sin estar en ella, así
+que para que no entre no basta con `whitelist remove`: usa también `deop`. La pestaña hace lo mismo.
 
 ## Niveles
 

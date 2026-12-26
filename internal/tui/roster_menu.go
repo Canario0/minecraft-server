@@ -257,7 +257,7 @@ func (d levelPick) sheet(m *model) sheet {
 		sh.list.rows = append(sh.list.rows, row)
 	}
 	sh.under = []para{{text: m.p.T("tui.players.can_" + strconv.Itoa(min(m.popupItem(), 3)+1))}}
-	if s.list.Whitelist && !p.Listed && s.markOfKind(d.name, kindAccess).Action == "" {
+	if present.OpGivesAccess(s.list) && !p.Listed && s.markOfKind(d.name, kindAccess).Action == "" {
 		sh.under = append(sh.under, para{text: m.p.T("tui.players.op_gives_access"), short: true})
 	}
 	if s.list.Notice {

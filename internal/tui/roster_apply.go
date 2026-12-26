@@ -13,6 +13,7 @@ import (
 
 	"github.com/Canario0/minecraft-server/internal/api"
 	"github.com/Canario0/minecraft-server/internal/i18n"
+	"github.com/Canario0/minecraft-server/internal/present"
 	"github.com/Canario0/minecraft-server/internal/supervisor"
 )
 
@@ -140,7 +141,7 @@ func (s *playersScreen) inPlan(m *model, plan api.PlayersPlan, c api.PlayerChang
 	access := slices.ContainsFunc(plan.Changes, func(o api.PlayerChange) bool {
 		return kindOf(o.Action) == kindAccess && strings.EqualFold(o.Name, c.Name)
 	})
-	if c.Action == api.Op && s.list.Whitelist && !s.person(s.accountOf(c)).Listed && !access {
+	if c.Action == api.Op && present.OpGivesAccess(s.list) && !s.person(s.accountOf(c)).Listed && !access {
 		return m.p.T("tui.players.and_access", text)
 	}
 	return text

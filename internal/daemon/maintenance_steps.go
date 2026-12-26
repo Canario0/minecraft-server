@@ -110,6 +110,7 @@ func (d *daemon) startClosing(user, reason string) (m *maintenance, admins []ros
 	said := func() {}
 	if asked := st.Requested[whiteList]; before != nil {
 		next = *before
+		next.again = before.Phase == phaseClosed
 	} else if asked.Value == "true" && launchKeepsAdmins(st) { // the restart that it waited for would do it
 		if said, err = d.saveAdmins(asked.User, &next); err != nil {
 			return nil, nil, err
@@ -192,7 +193,8 @@ func (d *daemon) settle() error {
 }
 
 // closedList is the whitelist while it is closed: admins, and those that were added in the
-// game to now, the one that there is.
+// game to now, the one that there is. That one may still be the true one, unless it was closed
+// already.
 func (m *maintenance) closedList(admins []roster.Entry, now json.RawMessage) (json.RawMessage, error) {
 	saved, err := roster.Entries(m.Whitelist)
 	if err != nil {
@@ -203,7 +205,7 @@ func (m *maintenance) closedList(admins []roster.Entry, now json.RawMessage) (js
 		return nil, err
 	}
 	return roster.Merge(first, now, func(e roster.Entry) bool {
-		return slices.ContainsFunc(saved, e.SameAccount) || slices.ContainsFunc(m.Temporary, e.SameAccount)
+		return !m.again && slices.ContainsFunc(saved, e.SameAccount) || slices.ContainsFunc(m.Temporary, e.SameAccount)
 	})
 }
 

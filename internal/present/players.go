@@ -122,6 +122,9 @@ func Admin(p *i18n.Printer, level int) string {
 // not count.
 func WhitelistShown(l api.PlayerList) bool { return l.Whitelist || whitelistUnknown(l) }
 
+// OpGivesAccess is whether the service adds a new administrator to the whitelist.
+func OpGivesAccess(l api.PlayerList) bool { return l.Whitelist && !l.Maintenance }
+
 // LeftOut are those who play and could not join again with the whitelist on, as they are
 // neither in it nor administrators: nobody, if that Minecraft has it on. known is whether l
 // has what it takes to say so.
